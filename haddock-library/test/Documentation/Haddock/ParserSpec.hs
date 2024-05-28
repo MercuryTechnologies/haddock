@@ -543,7 +543,7 @@ spec = do
         parseParas "@since foo-bar-0.5.0" `shouldBe`
           MetaDoc { _meta = emptyMeta { _metaSince = Just $ MetaSince { sincePackage = Just "foo-bar"
                                                                       , sinceVersion = [0,5,0] } }
-                  , _doc = DocParagraph "@since 0.5.0 foo" }
+                  , _doc = DocEmpty }
 
 
       context "when given multiple times" $ do
