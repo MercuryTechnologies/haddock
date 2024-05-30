@@ -8,6 +8,7 @@ module Haddock.Backends.Hyperlinker.Utils
     , hypSrcModuleUrlFormat
     , hypSrcModuleNameUrlFormat, hypSrcModuleLineUrlFormat
     , spliceURL, spliceURL'
+    , hypSrcModuleUrlToNameFormat
 
     -- * HIE file processing
     , PrintedType
@@ -71,6 +72,9 @@ hypSrcModuleNameUrlFormat = hypSrcModuleUrlFormat ++ "#" ++ nameFormat
 
 hypSrcModuleLineUrlFormat :: String
 hypSrcModuleLineUrlFormat = hypSrcModuleUrlFormat ++ "#" ++ lineFormat
+
+hypSrcModuleUrlToNameFormat :: String -> String
+hypSrcModuleUrlToNameFormat url = url ++ "#" ++ nameFormat
 
 moduleFormat :: String
 moduleFormat = "%{MODULE}.html"
