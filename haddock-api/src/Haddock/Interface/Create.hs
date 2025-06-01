@@ -61,6 +61,7 @@ import GHC.Types.Basic
 import GHC.Types.Name
 import GHC.Types.Name.Set
 import qualified GHC.Types.SrcLoc as SrcLoc
+import GHC.Unit.Module.Deps (dep_orphs)
 import GHC.Unit.State (PackageName (..), UnitState)
 import qualified GHC.Utils.Outputable as O
 import GHC.Utils.Panic (pprPanic)
@@ -232,6 +233,7 @@ createInterface1 flags unit_state mod_sum mod_iface ifaces inst_ifaces (instance
     , ifaceVisibleExports    = visible_names
     , ifaceFixMap            = fixities
     , ifaceInstances         = instances
+    , ifaceOrphanDeps        = dep_orphs $ mi_deps mod_iface
     , ifaceOrphanInstances   = [] -- Filled in attachInstances
     , ifaceRnOrphanInstances = [] -- Filled in renameInterfaceRn
     , ifaceHaddockCoverage   = coverage

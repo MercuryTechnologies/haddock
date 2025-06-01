@@ -136,6 +136,10 @@ data Interface = Interface
     -- | Instances exported by the module.
   , ifaceInstances       :: [ClsInst]
 
+  -- | The list of modules to check for orphan instances if this module is
+  -- imported.
+  , ifaceOrphanDeps :: [Module]
+
     -- | Orphan instances
   , ifaceOrphanInstances   :: [DocInstance GhcRn]
   , ifaceRnOrphanInstances :: [DocInstance DocNameI]
