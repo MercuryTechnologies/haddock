@@ -1,3 +1,15 @@
+## Changes in 2.31.1
+
+  * Don't warn about missing link destinations for derived names (GHC #26114)
+
+  * Document instances from other packages (GHC #25147, #26079)
+
+  * Fix links to type operators (GHC #26032)
+
+  * Fix math parsing after certain characters (GHC #26034)
+
+  * Fix a panic with TypeData and TypeFamilies extensions (GHC #25739)
+
 ## Changes in 2.28.0
  * `hi-haddock` is integrated, which means docstrings are no longer extracted
    through typchecked module results. Instead, docstrings are taken from Haskell

@@ -1,6 +1,6 @@
 cabal-version:        3.0
 name:                 haddock-api
-version:              2.31.0
+version:              2.31.1
 synopsis:             A documentation-generation tool for Haskell libraries
 description:          Haddock is a documentation-generation tool for Haskell
                       libraries
@@ -46,7 +46,7 @@ library
   build-depends: base            ^>= 4.16.0
                , ghc             ^>= 9.9
                , ghc-paths       ^>= 0.1.0.12
-               , haddock-library ^>= 1.11
+               , haddock-library ^>= 1.12
                , xhtml           ^>= 3000.2.2
                , parsec          ^>= 3.1.13.0
 
@@ -179,7 +179,7 @@ test-suite spec
 
   build-depends: ghc             ^>= 9.7
                , ghc-paths       ^>= 0.1.0.12
-               , haddock-library ^>= 1.11
+               , haddock-library ^>= 1.12
                , xhtml           ^>= 3000.2.2
                , hspec           ^>= 2.9
                , parsec          ^>= 3.1.13.0
