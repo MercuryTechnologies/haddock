@@ -57,6 +57,7 @@ import GHC.Core.ConLike (ConLike (..))
 import GHC.Data.FastString (FastString, unpackFS, bytesFS)
 import GHC.HsToCore.Docs hiding (mkMaps)
 import GHC.Types.Avail
+import GHC.Types.Avail (DetOrdAvails(DefinitelyDeterministicAvails, DetOrdAvails))
 import GHC.Types.Basic
 import GHC.Types.Name
 import GHC.Types.Name.Set
@@ -177,7 +178,7 @@ createInterface1 flags unit_state mod_sum mod_iface ifaces inst_ifaces (instance
   -- See Note [Exporting built-in items]
   let builtinTys = DsiSectionHeading 1 (WithHsDocIdentifiers (mkGeneratedHsDocString "Builtin syntax") [])
       bonus_ds mods
-        | mdl == gHC_PRIM   = [ builtinTys, DsiExports funAvail ] <> mods
+        | mdl == gHC_PRIM   = [ builtinTys, DsiExports (DefinitelyDeterministicAvails funAvail) ] <> mods
         | otherwise         = mods
 
   let
@@ -416,11 +417,12 @@ mkExportItems
       DsiExports avails ->
         -- TODO: We probably don't need nubAvails here.
         -- mkDocStructureFromExportList already uses it.
-        concat <$> traverse availExport (nubAvails avails)
+        let DetOrdAvails avails' = avails in concat <$> traverse availExport (nubAvails avails')
       DsiModExport mod_names avails -> do
         -- only consider exporting a module if we are sure we are really
         -- exporting the whole module and not some subset.
-        (unrestricted_mods, remaining_avails) <- unrestrictedModExports dflags thisMod modMap instIfaceMap avails (NE.toList mod_names)
+        let DetOrdAvails avails' = avails
+        (unrestricted_mods, remaining_avails) <- unrestrictedModExports dflags thisMod modMap instIfaceMap avails' (NE.toList mod_names)
         avail_exps <- concat <$> traverse availExport remaining_avails
         pure (map ExportModule unrestricted_mods ++ avail_exps)
 
