@@ -3,6 +3,7 @@
 {-# LANGUAGE BangPatterns      #-}
 {-# LANGUAGE NamedFieldPuns    #-}
 {-# LANGUAGE TupleSections     #-}
+{-# LANGUAGE LambdaCase        #-}
 -----------------------------------------------------------------------------
 -- |
 -- Module      :  Haddock.Interface
@@ -39,7 +40,7 @@ module Haddock.Interface (
 
 import Haddock.GhcUtils (moduleString, pretty)
 import Haddock.Interface.AttachInstances (attachInstances)
-import Haddock.Interface.Create (createInterface1)
+import Haddock.Interface.Create (createInterface1, createInterface1')
 import Haddock.Interface.Rename (renameInterface)
 import Haddock.InterfaceFile (InterfaceFile, ifInstalledIfaces, ifLinkEnv)
 import Haddock.Options hiding (verbosity)
@@ -47,6 +48,7 @@ import Haddock.Types
 import Haddock.Utils (Verbosity (..), normal, out, verbose)
 
 import Control.Monad
+import Data.Foldable (traverse_)
 import Data.List (foldl', isPrefixOf)
 import Data.Traversable (for)
 import qualified Data.Map.Strict as Map
@@ -56,6 +58,7 @@ import System.Exit (exitFailure ) -- TODO use Haddock's die
 import Text.Printf
 
 import GHC hiding (verbosity, SuccessFlag(..))
+import qualified GHC.Data.EnumSet as EnumSet
 import GHC.Data.FastString (unpackFS)
 import GHC.Data.Graph.Directed
 import GHC.Data.Maybe
@@ -64,18 +67,26 @@ import GHC.Driver.Monad
 import GHC.Driver.Make
 import GHC.Driver.Main
 import GHC.Core.InstEnv
+import GHC.Core.FamInstEnv (extendFamInstEnvList, emptyFamInstEnv)
 import GHC.Driver.Session hiding (verbosity)
 import GHC.HsToCore.Docs (getMainDeclBinder)
+import GHC.Iface.Binary (CheckHiWay(..), TraceBinIFace(..), readBinIface)
+import GHC.IfaceToCore (tcIfaceDecls, tcIfaceInst, tcIfaceFamInst)
+import GHC.Tc.Utils.Monad (IfG, initIfaceLoad, initIfaceLcl, updateEps_)
+import GHC.Tc.Utils.Env (lookupGlobal_maybe)
 import GHC.Types.Error (mkUnknownDiagnostic)
 import GHC.Types.Name.Occurrence (emptyOccEnv)
-import GHC.Unit.Module.Graph (ModuleGraphNode (..))
-import GHC.Unit.Module.ModDetails
-import GHC.Unit.Module.ModSummary (isBootSummary)
-import GHC.Utils.Outputable ((<+>), pprModuleName)
-import GHC.Utils.Error (withTiming)
+import GHC.Types.Name.Env (extendNameEnvList)
+import GHC.Unit.External (ExternalPackageState (..))
 import GHC.Unit.Home.ModInfo
-import GHC.Tc.Utils.Env (lookupGlobal_maybe)
-import GHC.Utils.Outputable (Outputable)
+import GHC.Unit.Module (extendModuleEnv)
+import GHC.Unit.Module.Graph (ModuleGraphNode (..), ModuleNodeInfo(..))
+import GHC.Unit.Module.ModDetails
+import GHC.Unit.Module.ModIface (mi_decls, mi_semantic_module, mi_boot, mi_insts, mi_fam_insts)
+import GHC.Unit.Module.ModSummary (isBootSummary)
+import GHC.Utils.Outputable (Outputable, (<+>), pprModuleName, text)
+import GHC.Utils.Error (withTiming)
+import GHC.Unit.Home.PackageTable
 
 #if defined(mingw32_HOST_OS)
 import System.IO
@@ -109,8 +120,12 @@ processModules verbosity modules flags extIfaces = do
         | ext <- extIfaces
         , iface <- ifInstalledIfaces ext
         ]
+      oneShotHiFile = optOneShot flags
 
-  interfaces <- createIfaces verbosity modules flags instIfaceMap
+  interfaces <- maybe
+    (createIfaces verbosity modules flags instIfaceMap)
+    (createOneShotIface verbosity flags instIfaceMap)
+    oneShotHiFile
 
   let exportedNames =
         Set.unions $ map (Set.fromList . ifaceExports) $
@@ -119,7 +134,7 @@ processModules verbosity modules flags extIfaces = do
 
   interfaces' <- {-# SCC attachInstances #-}
                  withTimingM "attachInstances" (const ()) $ do
-                   attachInstances (exportedNames, mods) interfaces instIfaceMap
+                   attachInstances (exportedNames, mods) interfaces instIfaceMap (isJust oneShotHiFile)
 
   -- Combine the link envs of the external packages into one
   let extLinks  = Map.unions (map ifLinkEnv extIfaces)
@@ -209,7 +224,7 @@ createIfaces verbosity modules flags instIfaceMap = do
       -- but if module A {-# SOURCE #-} imports B, then we can't say the same.
       --
   let
-      go (AcyclicSCC (ModuleNode _ ms))
+      go (AcyclicSCC (ModuleNode _ (ModuleNodeCompile ms)))
         | NotBoot <- isBootSummary ms = [ms]
         | otherwise = []
       go (AcyclicSCC _) = []
@@ -241,9 +256,10 @@ processModule verbosity modSummary flags ifaceMap instIfaceMap = do
 
   hsc_env <- getSession
   dflags <- getDynFlags
-  let hmi = case lookupHpt (hsc_HPT hsc_env) (moduleName $ ms_mod modSummary) of
+  hmi <- liftIO (lookupHptByModule (hsc_HPT hsc_env) (ms_mod modSummary)) >>= \case
         Nothing -> error "processModule: All modules should be loaded into the HPT by this point"
-        Just x -> x
+        Just x -> pure x
+  let
       mod_iface = hm_iface hmi
       unit_state = hsc_units hsc_env
 
@@ -312,6 +328,86 @@ processModule verbosity modSummary flags ifaceMap instIfaceMap = do
 
   return (Just interface)
 
+
+-- | Create a single interface from a one-shot .hi file
+createOneShotIface
+    :: Verbosity
+    -- ^ Verbosity requested by the caller
+    -> [Flag]
+    -- ^ Command line flags which Hadddock was invoked with
+    -> InstIfaceMap
+    -- ^ Map from module to corresponding installed interface file
+    -> FilePath
+    -- ^ Path to the one-shot .hi file
+    -> Ghc [Interface]
+    -- ^ Resulting interfaces
+createOneShotIface verbosity flags instIfaceMap hiFilePath = do
+
+  out verbosity verbose $ "Checking interface " ++ hiFilePath ++ "..."
+
+  hsc_env <- getSession
+  dflags <- getDynFlags
+
+  let
+    profile = targetProfile dflags
+    name_cache = hsc_NC hsc_env
+
+    loadHiFile :: FilePath -> IfG (ModIface, ([ClsInst],[FamInst]))
+    loadHiFile hiFile = do
+
+      iface <- liftIO $ readBinIface profile name_cache IgnoreHiWay QuietBinIFace hiFile
+
+      insts <- initIfaceLcl (mi_semantic_module iface) (text "createOneShotIface") (mi_boot iface) $ do
+
+        new_eps_decls     <- tcIfaceDecls False (mi_decls iface)
+        new_eps_insts     <- mapM tcIfaceInst (mi_insts iface)
+        new_eps_fam_insts <- mapM tcIfaceFamInst (mi_fam_insts iface)
+
+        let fam_inst_env = extendFamInstEnvList emptyFamInstEnv new_eps_fam_insts
+
+        updateEps_ $ \eps -> eps
+          { eps_PTE              = extendNameEnvList (eps_PTE eps) new_eps_decls
+          , eps_inst_env         = extendInstEnvList (eps_inst_env eps) new_eps_insts
+          , eps_fam_inst_env     = extendFamInstEnvList (eps_fam_inst_env eps) new_eps_fam_insts
+          , eps_mod_fam_inst_env = extendModuleEnv (eps_mod_fam_inst_env eps) (mi_module iface) fam_inst_env
+          }
+
+        pure (new_eps_insts, new_eps_fam_insts)
+
+      pure (iface, insts)
+
+  (iface, insts) <- liftIO $ initIfaceLoad hsc_env $ do
+
+    -- load dependencies
+    traverse_ loadHiFile $ optOneShotDepHis flags
+
+    -- load the target hi file
+    loadHiFile hiFilePath
+
+  let
+    unit_state = hsc_units hsc_env
+    hieFilePath = case optOneShotHie flags of
+      Just hie -> hie
+      Nothing -> if Flag_HyperlinkedSource `elem` flags
+        then throwE $ "Missing .hie for " ++ hiFilePath ++ ", use --one-shot-hie to provide one"
+        else "unused-hie-file-path"
+
+  -- Update the DynFlags with the extensions from the source file (as stored in the interface file)
+  let dflags' = case mi_docs iface of
+                  Just docs -> setExtensions $ setLanguage dflags
+                    where
+                      setLanguage df = lang_set df (docs_language docs)
+                      setExtensions df = foldl' xopt_set df $ EnumSet.toList (docs_extensions docs)
+                  Nothing -> dflags
+
+  !interface <- do
+    logger <- getLogger
+    {-# SCC createInterface #-}
+      withTiming logger "createInterface" (const ()) $
+        runIfM (liftIO . fmap dropErr . lookupGlobal_maybe hsc_env) $
+          createInterface1' flags unit_state dflags' hieFilePath iface mempty instIfaceMap insts
+
+  pure [interface]
 
 --------------------------------------------------------------------------------
 -- * Building of cross-linking environment

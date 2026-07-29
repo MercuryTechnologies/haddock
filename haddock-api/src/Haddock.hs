@@ -213,7 +213,7 @@ haddockWithGhc ghc args = handleTopExceptions $ do
         putMsg logger $ renderJson (jsonInterfaceFile ifaceFile)
 
     -- If we were given source files to generate documentation from, do it
-    if not (null files) then do
+    if not (null files) || isJust (optOneShot flags) then do
       (packages, ifaces, homeLinks) <- readPackagesAndProcessModules flags files
       let packageInfo = PackageInfo { piPackageName =
                                         fromMaybe (PackageName mempty) (optPackageName flags)
@@ -493,7 +493,7 @@ render log' dflags unit_state flags sinceQual qual ifaces packages extSrcMap = d
                   opt_contents_url opt_index_url unicode sincePkg packageInfo
                   qual pretty withQuickjump
       return ()
-    unless withBaseURL $ do
+    unless (withBaseURL || isJust (optOneShot flags)) $ do
       copyHtmlBits odir libDir themes withQuickjump
       writeHaddockMeta odir withQuickjump
 
@@ -530,7 +530,7 @@ render log' dflags unit_state flags sinceQual qual ifaces packages extSrcMap = d
   when (Flag_HyperlinkedSource `elem` flags && not (null ifaces)) $ do
     withTiming logger "ppHyperlinkedSource" (const ()) $ do
       _ <- {-# SCC ppHyperlinkedSource #-}
-           ppHyperlinkedSource (verbosity flags) odir libDir opt_source_css pretty srcMap ifaces
+           ppHyperlinkedSource (verbosity flags) (isJust (optOneShot flags)) odir libDir opt_source_css pretty srcMap ifaces
       return ()
 
 

@@ -17,6 +17,7 @@ import Haddock.Backends.Hyperlinker.Types
 import Haddock.Backends.Hyperlinker.Utils
 import Haddock.Backends.Xhtml.Utils ( renderToString )
 
+import Control.Monad (unless)
 import Data.Maybe
 import System.Directory
 import System.FilePath
@@ -35,6 +36,7 @@ import GHC.Unit.Module         ( Module, moduleName )
 -- when generating documentation. Otherwise this could lead to dead links in
 -- produced source.
 ppHyperlinkedSource :: Verbosity
+                    -> Bool -- ^ In one-shot mode
                     -> FilePath -- ^ Output directory
                     -> FilePath -- ^ Resource directory
                     -> Maybe FilePath -- ^ Custom CSS file path
@@ -42,12 +44,13 @@ ppHyperlinkedSource :: Verbosity
                     -> M.Map Module SrcPath -- ^ Paths to sources
                     -> [Interface] -- ^ Interfaces for which we create source
                     -> IO ()
-ppHyperlinkedSource verbosity outdir libdir mstyle pretty srcs' ifaces = do
+ppHyperlinkedSource verbosity isOneShot outdir libdir mstyle pretty srcs' ifaces = do
     createDirectoryIfMissing True srcdir
-    let cssFile = fromMaybe (defaultCssFile libdir) mstyle
-    copyFile cssFile $ srcdir </> srcCssFile
-    copyFile (libdir </> "html" </> highlightScript) $
-        srcdir </> highlightScript
+    unless isOneShot $ do
+      let cssFile = fromMaybe (defaultCssFile libdir) mstyle
+      copyFile cssFile $ srcdir </> srcCssFile
+      copyFile (libdir </> "html" </> highlightScript) $
+          srcdir </> highlightScript
     mapM_ (ppHyperlinkedModuleSource verbosity srcdir pretty srcs) ifaces
   where
     srcdir = outdir </> hypSrcDir
